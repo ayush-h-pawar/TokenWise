@@ -88,13 +88,16 @@ function render(){
  case 6:v='<p>Paste a JSON array of usage records. Use an opaque key for each distinct input, model, permission scope and settings combination. Data stays in this tab.</p><textarea aria-label="Trace JSON" id=input></textarea>'+btn('Analyze trace','audit()','primary')+' '+btn('Clear',"imported=lab='';render();$('input').value=''")+'<div id=result>'+lab+'</div><p>Local Java edition</p><div id=local>Run the Java server from GitHub for local model requests.</div>';break
  }
  let el=$('view');el.innerHTML=v;el.style.animation='none';void el.offsetWidth;el.style.animation=''
- if(tab===6){$('input').value=imported||'[{"key":"a","tokens":320},{"key":"b","tokens":810},{"key":"a","tokens":320}]';if(location.hostname==='127.0.0.1'&&location.port==='8787')$('local').innerHTML='<input id=amounts aria-label="Integer amounts" value="120,340,500"> <button onclick="runLocal(this,true)">Calculate in Java</button><textarea id=prompt aria-label="Local prompt">Explain caching in one line.</textarea>'+btn('Run local model','runLocal(this)')+'<pre id=response></pre>'}
+ if(tab===6){$('input').value=imported||'[{"key":"a","tokens":320},{"key":"b","tokens":810},{"key":"a","tokens":320}]';if(location.hostname==='127.0.0.1'&&location.port==='8787')$('local').innerHTML='<input id=amounts aria-label="Integer amounts" value="120,340,500"> <button onclick="runLocal(this,true)">Calculate in Java</button><a class=btn href="/live.html">Open local gateway ↗</a><pre id=response></pre>'}
 }
-async function runLocal(button,calc=false){
- button.disabled=true;let el=$('response');el.textContent='Running…'
- try{let res=await fetch(calc?"/sum":"/generate",{method:'POST',headers:{'X-TokenWise':'local'},body:$(calc?"amounts":"prompt").value}),data=await res.json()
- el.textContent=data.response?data.response+'\nInput '+data.prompt_eval_count+' • Output '+data.eval_count:JSON.stringify(data,null,2)}
- catch{el.textContent='Local model unavailable. Check the Java server and Ollama.'}finally{button.disabled=false}
+async function runLocal(button){
+ button.disabled=true
+ try{let res=await fetch('/sum',{method:'POST',headers:{'X-TokenWise':'local'},body:$('amounts').value}),data=await res.json()
+ $('response').textContent=data.error||data}
+ catch{$('response').textContent='Local server unavailable.'}finally{button.disabled=false}
+}
+if(location.origin==='http://127.0.0.1:8787'){
+ let link=document.querySelector('nav .primary');link.href='/live.html';link.textContent='Live gateway ↗'
 }
 $('dataset').onchange=e=>{ds=e.target.selectedIndex;render()}
 document.addEventListener('click',event=>{

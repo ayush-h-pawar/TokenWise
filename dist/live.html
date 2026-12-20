@@ -1,0 +1,129 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenWise • Local gateway</title><link rel="stylesheet" href="style.css">
+<style>
+main{max-width:1040px;margin:44px auto}section{margin:18px 0}.tile{padding:24px}input:not([type=checkbox]),select{display:block;max-width:none;width:100%;margin-top:6px;background:var(--panel)}#login{max-width:455px;margin:8vh auto}pre{padding:14px;background:var(--panel);border-radius:8px}#notice{position:sticky;bottom:12px;background:var(--tile);color:var(--a);box-shadow:0 6px 20px #0004;padding:12px;border-radius:8px}#notice:empty{display:none}.row{justify-content:flex-start}nav{justify-content:space-between}.grid{align-items:start}#history{overflow:auto}textarea{background:var(--panel)}.tile h2{color:var(--ink)}input[type=checkbox]{vertical-align:middle}h3{margin-top:20px}
+</style>
+<header><nav><a href="/" class=logo>TokenWise</a><small>LOCAL GATEWAY</small><button id=logout hidden>Sign out</button></nav></header>
+<main>
+<form class=tile id=login hidden>
+<small>YOUR COMPUTER • 127.0.0.1</small><h2>Local workspace</h2>
+<p>First visit? Choose a username and password, then create your account. Accounts stay on this computer.</p>
+<label>Username<input id=user required pattern="[A-Za-z0-9_]{3,32}" placeholder="3–32 letters, digits or underscores" autocomplete=username></label>
+<label>Password<input type=password id=pass required minlength=12 maxlength=256 placeholder="At least 12 characters" autocomplete=current-password></label>
+<div class=row><button class=primary value=login>Sign in</button><button value=register>Create account</button></div>
+</form>
+<div id=work hidden>
+<small id=owner></small><h2>Run a real request</h2>
+<div class="grid two">
+<section class=tile><strong>01 &nbsp; Choose a local model</strong>
+<label>Provider<select id=provider><option value=builtin>Built-in • ticket classifier</option><option value=ollama>Ollama • port 11434</option><option value=studio>LM Studio • port 1234</option></select></label>
+<label>Model ID<input id=model value=ticket-v1 disabled></label>
+<p id=hint></p>
+<label>Input<textarea id=prompt>I was charged twice for this subscription</textarea></label>
+<label><input type=checkbox id=reuse> Reuse identical requests for 5 minutes</label>
+<div class=row><button class=primary id=run>Run request →</button><button id=pair>Test twice</button><button id=bench>Benchmark</button><button id=flush>Clear cache</button></div>
+<p>Test twice sends the same request twice with reuse enabled. Benchmark runs four requests, two uncached and two with reuse. It replaces only this input’s cached entry.</p>
+<pre id=output aria-live=polite>Results will appear here.</pre></section>
+<section class=tile><strong>02 &nbsp; Connect your app</strong>
+<p id=keyStatus></p><div class=row><button id=issue>Generate key</button><button id=revoke>Revoke</button></div>
+<pre id=secret hidden></pre>
+<p>Copy your key once. Keep it outside your code and set it as TW_KEY in your terminal.</p>
+<h3>Example • Bash</h3><pre id=example></pre>
+<p>Only requests sent to this endpoint are tracked. Your app must run on this computer.</p></section>
+</div>
+<section class=tile id=history><div class=row><strong>03 &nbsp; Usage history</strong><button id=refresh>Refresh</button><button id=save>Export JSON ↓</button></div>
+<p id=summary></p>
+<table><thead><tr><th>Time</th><th>Provider</th><th>Model</th><th>Result</th><th>New tokens</th><th>Time (ms)</th></tr></thead><tbody id=logs></tbody></table>
+<p>Latest 100 events from the current log. A hit skips inference. A dash means no token count was reported. No currency savings are assumed.</p></section>
+</div><div id=notice role=status></div>
+</main><footer>Developed by Ayush Pawar</footer>
+<script>
+const $=id=>document.getElementById(id)
+document.documentElement.classList.toggle('light',localStorage.theme==='light')
+let records=[],active=false
+function show(id,text){$(id).textContent=text}
+async function api(path,body={},headers={}){
+ const res=await fetch(path,{method:'POST',headers:{'X-TokenWise':'local','Content-Type':'application/json',...headers},body:JSON.stringify(body)})
+ const data=await res.json()
+ if(!res.ok){if(res.status===401&&path!='/login')signedOut();throw Error(data.error||'Request failed')}
+ return [data,res.headers]
+}
+function signedOut(){
+ $('work').hidden=$('logout').hidden=true;$('login').hidden=false
+ for(let id of ['secret','output','logs','pass','owner','summary']){show(id,'');if(id==='pass')$(id).value=''}
+ records=[];$('reuse').checked=false;$('provider').value='builtin';providerChange()
+}
+function action(id,fn){$(id).onclick=async()=>{
+ show('notice','');$(id).disabled=true
+ try{await fn()}catch(e){show('notice',e.message)}finally{$(id).disabled=false}
+}}
+async function refresh(){
+ const [a]=await api('/account')
+ $('login').hidden=true;$('work').hidden=$('logout').hidden=false
+ show('owner','SIGNED IN • '+a.user)
+ active=a.active;show('issue',active?'Replace key':'Generate key');$('revoke').hidden=!active
+ show('keyStatus',active?'One active key. Replacing it disconnects existing clients.':'Generate a key for programmatic access.')
+ records=a.history
+ show('summary',records.length+' requests • '+records.filter(r=>r.status==='hit').length+' skipped calls • '+records.filter(r=>r.status==='failed').length+' failed • '+records.reduce((a,r)=>a+(r.tokens||0),0)+' reported tokens')
+ $('logs').replaceChildren()
+ for(let r of records){
+ let tr=$('logs').insertRow()
+ for(let v of [new Date(r.time).toLocaleString(),r.provider,r.model,r.status,r.tokens??'—',r.ms])tr.insertCell().textContent=v
+ }
+}
+$('login').onsubmit=async e=>{
+ e.preventDefault();show('notice','')
+ try{await api('/'+(e.submitter?.value||'login'),{user:$('user').value,password:$('pass').value});$('pass').value='';await refresh()}catch(err){show('notice',err.message)}
+}
+action('logout',async()=>{await api('/logout');signedOut()})
+action('issue',async()=>{if(active&&!confirm('Invalidate the existing key and generate a replacement?'))return
+ let [key]=await api('/key');$('secret').hidden=false;show('secret',key);await refresh()})
+action('revoke',async()=>{if(!confirm('Revoke the current key?'))return;await api('/revoke');show('secret','');$('secret').hidden=true;await refresh()})
+action('refresh',refresh)
+action('flush',async()=>{await api('/flush');show('notice','Your cached responses were cleared.')})
+action('save',()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}));a.download='TokenWise-usage.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})
+function payload(){return {model:$('model').value,messages:[{role:'user',content:$('prompt').value}],stream:false}}
+function example(){
+ show('example','curl http://127.0.0.1:8787/v1/chat/completions \\\n -H "Authorization: Bearer $TW_KEY" \\\n -H "Content-Type: application/json" \\\n -H "X-TW-Provider: '+$('provider').value+'" \\\n -H "X-TW-Cache: '+($('reuse').checked?'exact':'off')+'" \\\n -d \''+JSON.stringify(payload()).replaceAll("'","'\\''")+"'")
+}
+function providerChange(){
+ let v=$('provider').value,b=v==='builtin'
+ $('model').disabled=b;$('model').value=b?'ticket-v1':v==='ollama'?'llama3.2:1b':''
+ $('prompt').value=b?'I was charged twice for this subscription':'Explain a cache hit in one sentence.'
+ show('hint',b?'Tiny English classifier for billing, access or technical tickets. Unknown words may return unsure. No installation needed.':'Start the local model server and enter your loaded model ID. Use a local model only.')
+ example()
+}
+$('provider').onchange=providerChange
+for(let id of ['model','prompt','reuse'])$(id).oninput=example
+async function run(n){
+ if(n===2){$('reuse').checked=true;example()}
+ const body=payload(),headers={'X-TW-Provider':$('provider').value,'X-TW-Cache':$('reuse').checked?'exact':'off'}
+ $('bench').disabled=$('run').disabled=$('pair').disabled=$('logout').disabled=true
+ show('output','Running…')
+ try{
+ let lines=[],answers=[],counts=[],states=[]
+ for(let i=0;i<n;i++){
+ if(n===4)headers['X-TW-Cache']=['off','off','refresh','exact'][i]
+ const [data,h]=await api('/v1/chat/completions',body,headers)
+ counts.push(Number(h.get('X-TW-Tokens')))
+ states.push(h.get('X-TW-Cache'))
+ answers.push(data.choices[0].message.content)
+ lines.push(h.get('X-TW-Cache')+' • new tokens '+h.get('X-TW-Tokens')+'\n'+answers[i])
+ }
+ if(n===4){
+ const matched=answers.every(value=>value===answers[0])
+ const valid=states.join()==='bypass,bypass,miss,hit'
+ lines.push(valid?'Model runs for two identical requests • 2 → 1':'Unexpected cache state. Run again without other traffic.')
+ lines.push(matched?'All four returned texts match.':'Outputs differ. Review quality before enabling reuse.')
+ if(valid&&counts.every(Number.isFinite)){
+ let baseline=counts[0]+counts[1],optimized=counts[2]+counts[3]
+ lines.push('Reported tokens • '+baseline+' → '+optimized+' (difference '+(baseline-optimized)+')')
+ }else lines.push('Token comparison unavailable.')
+ }
+ if(n===2)lines.push(answers[0]===answers[1]?'Returned text matches. Reuse does not establish accuracy.':'Returned text differs.')
+ show('output',lines.join('\n\n'))
+ }catch(e){show('output',e.message)}finally{$('bench').disabled=$('run').disabled=$('pair').disabled=$('logout').disabled=false;await refresh()}
+}
+action('bench',()=>run(4));action('run',()=>run(1));action('pair',()=>run(2))
+providerChange();refresh().catch(e=>{signedOut();if(!e.message.includes('Sign in'))show('notice',e.message)})
+</script></html>

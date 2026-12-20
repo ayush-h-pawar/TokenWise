@@ -1,0 +1,9 @@
+*.class
+.env*
+*.key
+*.auth
+*.jsonl
+*.prev
+*.tmp
+.tokenwise/
+__pycache__/
