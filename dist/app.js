@@ -106,3 +106,18 @@ document.addEventListener('click',event=>{
 })
 function route(){if(location.hash==='#demo')go(0);else if(location.hash==='#app'||location.hash==='#workspace')go(-1);else{step=-1;render()}}
 window.onhashchange=route;route()
+if(location.protocol==='https:'){
+ fetch('/api/health').then(r=>r.json()).then(data=>{
+ if(data.service!=='TokenWise')return
+ $('online').hidden=false
+ let link=document.querySelector('nav .primary');link.href='#online';link.textContent='Try live API ↗'
+ $('process').onclick=async()=>{
+ $('process').disabled=true
+ try{
+ const res=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:$('sample').value})})
+ const result=await res.json()
+ $('answer').textContent=result.error||result.route+' → '+result.output
+ }catch{$('answer').textContent='Could not reach the API.'}finally{$('process').disabled=false}
+ }
+ }).catch(()=>{})
+}

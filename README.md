@@ -1,8 +1,48 @@
-# TokenWise • local gateway
+# TokenWise 3 • Java AI gateway and public routing demo
 
 Developed by Ayush Pawar
 
-Run a real offline ticket classifier, connect a local chat model and test whether exact response reuse helps your application. ₹0 in API fees for the built-in model. No paid service, installation of Java dependencies or cloud account required. This is a single-computer development build.
+[Open the public app](https://tokenwise-ayush-2791.tidybaton.chatgpt.site/#online) · [Download the project](https://github.com/ayush-h-pawar/TokenWise/archive/refs/heads/main.zip)
+
+## Choose a deployment
+
+The public backend provides POST /api/run with JSON input {"input":"/sum 20,30"} or a short English support ticket. This stateless JavaScript Worker runs classification or integer addition. Keep personal information out of the public demo. The guided dashboard is a simulation. No public access to user accounts, local files or model servers. Build Worker source with Python 3 using the command below. Deploy the resulting ES module separately.
+
+    python cloud/build.py > worker.mjs
+
+The full gateway runs locally with Java 21. For Spring Boot use Maven 3.9+ from the repository root. The jar reads dist from this working directory. Keep the bind address and port unchanged. Run one launcher at a time.
+
+    mvn package
+    java -jar target/gateway-3.0.0.jar
+
+The standalone Java launcher below needs no Maven. Both use the same policies, accounts, API and history. Neither is hardened for public network exposure.
+
+## Optimization controls
+
+Select Auto in the local gateway. Enter /sum 120,340,500 to run bounded nonnegative integer arithmetic in Java, or /ticket followed by an English ticket to run the classifier. Plain prompts go to the selected local server. Set TW_SMALL_MODEL before startup to route prompts under 300 characters to a smaller model installed on that server. This is a length heuristic. Auto accepts only one user message and a simple non-streaming body. Explicit provider mode allows richer chat bodies.
+
+- X-TW-Provider auto uses X-TW-Local studio or ollama. Provide a valid model ID even for commands.
+- X-TW-Compress on strips a small set of polite introductions and repeated spaces in simple prose. Test the result against the original. Characters removed are not tokens saved.
+- X-TW-Cache intent maps limited synonyms and word order to a canonical ticket. For example refund and reimbursement share a key. Designed only for the built-in bag-of-words classifier. No general embedding-based cache. Use exact for chat.
+- X-TW-Agent identifies a run. The fifth identical processed request in 30 seconds gets HTTP 429. Use a unique ID per run. This does not detect loops with changing inputs.
+- Set Expected answer to check trimmed exact equality against a known answer, including live model outputs. Benchmark also compares replay consistency. Review mismatches manually. No automated factual verification.
+- Run the integration suite against Spring Boot with TW_TEST_BOOT=1 after packaging. It uses fake external servers. The separate live run below used real local weights.
+
+## Single-prompt experiment • 21 December 2026
+
+Spring Boot, llama.cpp build 6500 serving SmolLM2-135M-Instruct Q4_K_M as smol on port 1234. The studio adapter was used. This was not an LM Studio or Ollama application test.
+
+Prompt used for all calls
+
+> Could you please answer with just one word. What is the capital of France?
+
+| Condition | New provider tokens |
+| --- | ---: |
+| Two uncached calls | 33 + 33 |
+| Refresh then exact reuse | 32 + 0 |
+| One separately compressed call | 57 |
+
+The hit skipped one model call. The original and refreshed answers differed in punctuation, and both failed the one-word instruction. Removing 17 characters led to a longer reply. Sampling was uncontrolled. Do not extrapolate these numbers to production or claim verified financial savings.
 
 ## Start here
 

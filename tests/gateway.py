@@ -18,8 +18,11 @@ class Fixture(BaseHTTPRequestHandler):
 
 def start():
     global proc
-    proc=subprocess.Popen(['java','TokenWise.java'],env=dict(os.environ,TW_HOME=home),stdout=subprocess.PIPE,text=True)
-    assert proc.stdout.readline().strip()=='http://127.0.0.1:8787'
+    spring=os.getenv("TW_TEST_BOOT")
+    proc=subprocess.Popen(['java','-jar','target/gateway-3.0.0.jar'] if spring else ['java','TokenWise.java'],env=dict(os.environ,TW_HOME=home),stdout=subprocess.PIPE,text=True)
+    for line in proc.stdout:
+        if ('Started GatewayApplication' in line if spring else line.strip()=='http://127.0.0.1:8787'): break
+    else: raise RuntimeError("Gateway failed to start")
 def stop():
     proc.terminate()
     proc.wait(timeout=10)
@@ -69,6 +72,17 @@ if __name__=='__main__':
                 chat('missing server',key,name,status=502)
             assert Fixture.calls==4
             print('Both fixture endpoints passed. Counts are synthetic.')
+            def route(txt,mode='off',agent=None,status=200):
+                headers={'X-TW-Provider':'auto','X-TW-Cache':mode,'X-TW-Compress':'on'}
+                if agent:headers['X-TW-Agent']=agent
+                return call('v1/chat/completions',{'model':'local','messages':[dict(role='user',content=txt)]},key=key,extra=headers,status=status)
+            assert route('/sum 10,20')[0]['choices'][0]['message']['content']=='Total INR 30 • 2 items'
+            route('/sum 10,invalid',status=400)
+            assert route('/ticket refund','intent')[1]['X-TW-Cache']=='miss'
+            assert route('/ticket reimbursement','intent')[1]['X-TW-Cache']=='hit'
+            assert route('/ticket Please compute')[1]['X-TW-Characters-Removed']=='7'
+            for i in range(5):route('/ticket password',agent='a',status=429 if i==4 else 200)
+            print('Routing, intent reuse, Java sums, compression and loop protection passed')
             previous=call('account',cookie=alice)[0]['history']
             stop()
             start()

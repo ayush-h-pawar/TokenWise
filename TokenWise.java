@@ -165,10 +165,10 @@ public class TokenWise {
     }
     static Result infer(String provider,String name,String prompt,String txt)throws Exception{
         long expiry=now()+300000;
-        if(provider.equals("builtin")){
-            String label=classify(txt);
+        if(provider.equals("builtin")||provider.equals("java")){
+            String label=provider.equals("java")?calculate(txt.substring(5)):classify(txt);
             return new Result("{\"id\":\"chatcmpl-"+UUID.randomUUID()+"\",\"object\":\"chat.completion\",\"created\":"+now()/1000+
-                ",\"model\":\"ticket-v1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":"+quote(label)+"},\"finish_reason\":\"stop\"}]}",-1,expiry);
+                ",\"model\":"+quote(name)+",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":"+quote(label)+"},\"finish_reason\":\"stop\"}]}",provider.equals("java")?0:-1,expiry);
         }
         int port=provider.equals("ollama")?11434:1234;
         var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/v1/chat/completions"))
@@ -196,18 +196,85 @@ public class TokenWise {
         List<String> lines=Files.exists(path)?Files.readAllLines(path):List.of();
         return "["+String.join(",",lines.subList(Math.max(0,lines.size()-100),lines.size()).reversed())+"]";
     }
+    static final Map<String,ArrayDeque<Long>> loops=new LinkedHashMap<>();
+    static synchronized boolean loop(String key){
+        long cutoff=now()-30000;
+        loops.values().removeIf(q->q.getLast()<cutoff);
+        if(loops.size()>=4096&&!loops.containsKey(key))return true;
+        var q=loops.computeIfAbsent(key,k->new ArrayDeque<>());
+        while(!q.isEmpty()&&q.peek()<cutoff)q.remove();
+        if(q.size()>=4)return true;
+        q.add(now());return false;
+    }
+    // Narrow intent equivalence only. Never use this key for generative responses.
+    static String concepts(String txt){
+        var words=new ArrayList<String>();
+        for(String w:txt.toLowerCase(Locale.ROOT).split("[^a-z0-9]+")){
+            words.add(switch(w){
+                case "reimbursement","reimburse"->"refund";
+                case "signin","logon"->"login";
+                case "crashes","crashed"->"crash";
+                case "invoices"->"invoice";
+                case "payments"->"payment";
+                default->w;
+            });
+        }
+        Collections.sort(words);
+        return String.join(" ",words);
+    }
+    static String compact(String txt){
+        if(txt.contains("\n")||txt.contains("\t")||txt.contains("''")||txt.contains("\"")||txt.contains("'")||txt.contains("`"))return txt;
+        return txt.replaceFirst("(?i)^\\s*(?:could you please |would you please |please |can you please )","")
+            .replaceAll(" {2,}"," ").strip();
+    }
     static void chat(HttpExchange x,String u,String raw,Map<?,?> m)throws Exception{
         var h=x.getRequestHeaders();
         String name=field(m,"model"),provider=h.getFirst("X-TW-Provider");
         if(provider==null)provider=name.equals("ticket-v1")?"builtin":"ollama";
-        if(!Set.of("builtin","ollama","studio").contains(provider)||!name.matches("[a-zA-Z0-9._:/-]{1,128}")||Boolean.TRUE.equals(m.get("stream")))throw new IllegalArgumentException();
+        if(!Set.of("builtin","ollama","studio","auto").contains(provider)||!name.matches("[a-zA-Z0-9._:/-]{1,128}")||Boolean.TRUE.equals(m.get("stream")))throw new IllegalArgumentException();
         var messages=(List<?>)m.get("messages");
         String txt=field((Map<?,?>)messages.getLast(),"content");
         if(provider.equals("builtin")&&(!name.equals("ticket-v1")||messages.size()!=1||!"user".equals(((Map<?,?>)messages.getFirst()).get("role"))))throw new IllegalArgumentException();
+
+        boolean auto="auto".equals(provider);
+        if(auto){
+            if(m.size()>3||!Set.of("stream","model","messages").containsAll(m.keySet()))throw new IllegalArgumentException();
+            provider=txt.startsWith("/sum ")?"java":txt.startsWith("/ticket ")?"builtin":
+                txt.length()<300&&System.getenv("TW_SMALL_MODEL")!=null?"small":
+                "studio".equals(h.getFirst("X-TW-Local"))?"studio":"ollama";
+            if(provider.equals("small")){
+                name=System.getenv("TW_SMALL_MODEL");
+                provider="studio".equals(h.getFirst("X-TW-Local"))?"studio":"ollama";
+            }
+            if(provider.equals("java"))name="sum-v1";
+            if(provider.equals("builtin")){name="ticket-v1";txt=txt.substring(8);}
+        }
+        boolean simple=messages.size()==1&&((Map<?,?>)messages.getFirst()).size()==2&&
+            "user".equals(((Map<?,?>)messages.getFirst()).get("role"))&&Set.of("stream","model","messages").containsAll(m.keySet());
+        if(auto&&!simple)throw new IllegalArgumentException();
+        boolean semantic="intent".equals(h.getFirst("X-TW-Cache"));
+        if(semantic&&(!provider.equals("builtin")||!simple))throw new IllegalArgumentException();
+        if(semantic)txt=concepts(txt);
+        String original=txt;
+        if(simple&&!provider.equals("java")&&"on".equals(h.getFirst("X-TW-Compress"))){
+            String candidate=compact(txt);
+            if(!candidate.isBlank())txt=candidate;
+        }
+        if(auto||semantic||!original.equals(txt)){
+            raw="{\"model\":"+quote(name)+",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":"+quote(txt)+"}]}";
+        }
+        x.getResponseHeaders().set("X-TW-Route",provider+"/"+name);
+        x.getResponseHeaders().set("X-TW-Characters-Removed",""+(original.length()-txt.length()));
+        String agent=h.getFirst("X-TW-Agent");
+        if(agent!=null&&!agent.matches("[A-Za-z0-9_-]{1,64}"))throw new IllegalArgumentException();
         long start=now();
-        String k=u+":"+hash(provider+"\n"+raw);
+        String k=u+":"+hash(semantic+"|"+provider+"\n"+raw);
+        if(agent!=null&&loop(u+":"+agent+":"+k)){
+            log(u,provider,name,"loop",0,start);
+            fail(x,429,"Repeated agent request stopped. Wait 30 seconds or change the task.");return;
+        }
         boolean refresh="refresh".equals(h.getFirst("X-TW-Cache"));
-        boolean reuse=(refresh||"exact".equals(h.getFirst("X-TW-Cache")))&&!m.containsKey("tools")&&!m.containsKey("functions");
+        boolean reuse=(semantic||refresh||"exact".equals(h.getFirst("X-TW-Cache")))&&!m.containsKey("tools")&&!m.containsKey("functions");
         Result result=null;
         synchronized(cache){
             cache.values().removeIf(v->v.expires<=now());
@@ -216,6 +283,7 @@ public class TokenWise {
         boolean hit=result!=null;
         if(!hit){
             try{result=infer(provider,name,raw,txt);}
+            catch(IllegalArgumentException ex){if(provider.equals("java"))throw ex;fail(x,502,"Invalid provider response.");return;}
             catch(Exception ex){log(u,provider,name,"failed",-1,start);fail(x,502,"Local provider unavailable or invalid reply. Check the server, loaded model and non-streaming support.");return;}
             if(reuse)synchronized(cache){
                 if(cache.size()>=64)cache.remove(cache.keySet().iterator().next());
@@ -273,13 +341,16 @@ public class TokenWise {
             for(String invalid:List.of("-1","2,","1.1","a"))try{calculate(invalid);throw new AssertionError();}catch(IllegalArgumentException expected){}
             System.out.println("6 checks passed");return;
         }
-        Files.createDirectories(root);
-        if(Files.getFileStore(root).supportsFileAttributeView("posix") && System.getenv("TW_HOME")==null)
-            Files.setPosixFilePermissions(root,java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        prepare();
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",8787),16);
         server.createContext("/",TokenWise::serve);
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.start();
         System.out.println(origin);
+    }
+    static void prepare()throws IOException{
+        Files.createDirectories(root);
+        if(Files.getFileStore(root).supportsFileAttributeView("posix") && System.getenv("TW_HOME")==null)
+            Files.setPosixFilePermissions(root,java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
     }
 }
