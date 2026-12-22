@@ -110,7 +110,7 @@ if(location.protocol==='https:'){
  fetch('/api/health').then(r=>r.json()).then(data=>{
  if(data.service!=='TokenWise')return
  $('online').hidden=false
- let link=document.querySelector('nav .primary');link.href='#online';link.textContent='Try live API ↗'
+ let link=document.querySelector('nav .primary');link.href='/dashboard';link.textContent='Dashboard ↗'
  $('process').onclick=async()=>{
  $('process').disabled=true
  try{

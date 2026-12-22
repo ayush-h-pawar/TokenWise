@@ -1,3 +1,18 @@
+# TokenWise • customer workspace
+
+[Open dashboard](https://tokenwise-ayush-2791.tidybaton.chatgpt.site/dashboard) and sign in with ChatGPT. Accept a pending invitation before creating a company. Each account belongs to one organization. Invites match sign-in email and expire in seven days. Owners share the dashboard link manually, cancel invitations and remove employees. Removal invalidates that employee's key. All members see shared activity counts. Hosted history stores route and time, not raw prompts. The server stores membership email and key digests.
+
+## Customer SDK
+
+Download sdk.mjs next to your Node 20+ server code. Generate a personal key in Dashboard and set TOKENWISE_KEY privately in the server environment. Never ship it to the browser. Rotation invalidates the previous key.
+
+    import { TokenWise } from './sdk.mjs'
+    const client = new TokenWise()
+    console.log(await client.run('/sum 20,30'))
+    console.log(await client.run('My account is locked'))
+
+Run node tests/team.mjs with Node 24 from the repository root for SQLite integration tests. Hosted setup needs the platform sign-in headers from a trusted proxy, a DB binding and cloud/drizzle migrations. Never trust client-supplied identity headers when self-hosting. The hosted SDK supports integer addition and ticket classification. It does not connect to local Java accounts or commercial LLMs. The public sandbox is separate.
+
 # TokenWise 3 • Java AI gateway and public routing demo
 
 Developed by Ayush Pawar
