@@ -56,7 +56,9 @@ async function team(req,db,action){
  const id=()=>crypto.randomUUID()
  const now=Date.now()
  if(req.method!=='POST')return deny()
- const sdk=action==='execute'
+ const sdk=['execute','chat','check'].includes(action)
+ if(sdk&&!/^tw_[a-f0-9-]{72}$/.test(req.headers.get('x-tokenwise-key')||''))return deny()
+ if(Number(req.headers.get('content-length'))>8192)return json({error:'Too large'},413)
  if(!sdk&&(!uid||!email))return json({error:'Sign in required'},401)
  if(!sdk&&(req.headers.get('origin')!==new URL(req.url).origin||req.headers.get('x-tw')!=='1'))return deny()
  if(!db)return json({error:'Storage offline'},503)
@@ -79,10 +81,30 @@ async function team(req,db,action){
  const owner=me.role==='owner',org=me.org
  const rows=async(sql,...a)=>(await query(sql,org,...a).all()).results
  switch(action){
+ case 'check':return json({ok:true})
+ case 'chat':{
+  const endpoints={groq:'https://api.groq.com/openai/v1/chat/completions',gemini:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'}
+  const credential=req.headers.get('x-provider-key')
+  if(!credential||credential.length>512||typeof b.provider!=='string'||!Object.hasOwn(endpoints,b.provider)||typeof b.input!=='string'||!b.input.trim()||typeof b.model!=='string'||!/^[a-zA-Z0-9._:/-]{1,120}$/.test(b.model))return json({error:'Invalid provider configuration'},400)
+  const usage=await query('SELECT count(*) AS n FROM events WHERE org=? AND at>?',org,now-60000).first()
+  if(usage.n>=60)return json({error:'Organization rate limit'},429)
+  try{
+   const r=await fetch(endpoints[b.provider],{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
+    headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},
+    body:JSON.stringify({model:b.model,messages:[{role:'user',content:b.input}],max_tokens:256})})
+   if(!r.ok)throw Error()
+   const data=await r.json(),output=data.choices?.[0]?.message?.content
+   if(typeof output!=='string'||data.choices[0].finish_reason!=='stop')throw Error()
+   const tokens=Number.isSafeInteger(data.usage?.total_tokens)?data.usage.total_tokens:null
+   await query('INSERT INTO events VALUES(?,?,?,?,?)',id(),org,b.provider,now,tokens).run()
+   return json({output,tokens,route:b.provider})
+  }catch{return json({error:'Provider or recording failure. Check usage before retrying.'},502)}
+ }
+ 
  case 'state':return json({email,name:me.name,role:me.role,key:!!me.keyhash,
   members:owner?await rows('SELECT uid,email,role FROM members WHERE org=?'):[],
   pending:owner?await rows('SELECT id,email FROM invites WHERE org=? AND expires>?',now):[],
-  counts:await rows('SELECT route,count(*) AS n FROM events WHERE org=? GROUP BY route'),
+  counts:await rows('SELECT route,sum(tokens) AS tokens,count(*) AS n FROM events WHERE org=? GROUP BY route'),
   recent:await rows('SELECT route,at FROM events WHERE org=? ORDER BY at DESC LIMIT 15')})
  case 'invite':
   if(!owner||typeof b.email!=='string'||!/^\S+@\S+\.\S+$/.test(b.email)||b.email.length>254)return deny()
@@ -98,7 +120,7 @@ async function team(req,db,action){
  case 'execute':case 'run':{
   const result=await (await router.fetch(new Request('https://internal/api/run',{method:'POST',body:JSON.stringify(b)}))).json()
   if(result.error)return json(result,400)
-  await query('INSERT INTO events VALUES(?,?,?,?)',id(),org,result.route,now).run()
+  await query('INSERT INTO events(id,org,route,at) VALUES(?,?,?,?)',id(),org,result.route,now).run()
   return json(result)
  }
  default:return deny()

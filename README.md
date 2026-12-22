@@ -1,3 +1,34 @@
+# TokenWise 5 • experimental cloud chat and SDK optimization
+
+The hosted dashboard tracks successful Groq and Gemini requests. No cloud credentials are included. Use a personal dashboard key and a separate provider key only on a trusted server. Calling chat sends your provider key through TokenWise to the selected endpoint and may incur charges. There is no free-tier guarantee. For zero spend use the built-in classifier or local models. Do not send sensitive material. Provider timeouts and incomplete responses may still incur charges.
+
+    import {TokenWise, Optimizer, compactJson} from './sdk.mjs'
+    const client = new TokenWise()
+    // Only after configuring and checking your own quota
+    const chat = input => client.chat(input, {
+      provider: 'groq', // or gemini
+      model: process.env.MODEL_ID,
+      providerKey: process.env.PROVIDER_KEY
+    })
+
+Use compactJson only on layout-independent JSON. The SDK supports adaptive selection across authorized candidate functions. Each candidate takes text and returns {output,tokens,route}. It tries untested models first, then favors validated responses using observed token count and latency. Failure of validation may invoke another provider. A thrown error stops execution. This can increase cost. Never include providers without permission to share the input.
+
+    const engine = new Optimizer({
+      models: [localModel, anotherLocalModel],
+      authorize: () => client.gateway('check', {}),
+      embed: localEmbeddingFunction,
+      validate: (input, output) => expectedAnswers.get(input) === output
+    })
+    await engine.run('Capital of France?', {reuse:true})
+
+Provide your own functions and trusted expectedAnswers map. Use a fresh instance for each user, task and knowledge revision. A 60-second in-memory cache checks cosine similarity and revalidates each output. Use only for non-sensitive, repeatable questions. The memory cache is SDK-side and is not shared across processes. The deployment does not include an embedding model. SDK cached hits skip cloud model calls, so dashboard totals exclude them. The hosted 60-event per minute organization check for chat is approximate, not a hard spending cap.
+
+## Reproducible engineering checks • 22 December 2026
+
+- node tests/team.mjs uses isolated SQLite, mock cloud providers and test vectors. It tests permission denial before reuse, false-match rejection, organization isolation and removal. Real provider credentials were unavailable.
+- python tests/load.py against Spring Boot on loopback, disposable TW_HOME, built-in classifier only. 240 requests per run, concurrency 1 / 8 / 24 yielded 628 / 1531 / 1604 requests per second with p95 3.3 / 10.9 / 27.4 ms. This is not production capacity.
+- python tests/model.py with llama.cpp b6500, SmolLM2-135M-Instruct Q4_K_M on port 1234, alias smol. Six geography prompts, two phrasings each. Total provider tokens 264 vs 180. Both had 0/6 exact city-only responses. No quality-preserving savings claim. No paid invoice, independent audit or commercial workload validation.
+
 # TokenWise • customer workspace
 
 [Open dashboard](https://tokenwise-ayush-2791.tidybaton.chatgpt.site/dashboard) and sign in with ChatGPT. Accept a pending invitation before creating a company. Each account belongs to one organization. Invites match sign-in email and expire in seven days. Owners share the dashboard link manually, cancel invitations and remove employees. Removal invalidates that employee's key. All members see shared activity counts. Hosted history stores route and time, not raw prompts. The server stores membership email and key digests.
